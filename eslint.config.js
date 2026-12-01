@@ -27,4 +27,9 @@ export default defineConfig([
     extends: ['json/recommended'],
   },
   prettier,
+  // Re-enable curly after eslint-config-prettier disables it.
+  {
+    files: ['**/*.{js,mjs,cjs}'],
+    rules: { curly: ['error', 'all'] },
+  },
 ]);

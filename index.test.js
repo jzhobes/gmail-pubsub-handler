@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals';
+import { PDFParse } from 'pdf-parse';
 import { TransactionAutomationService, isFromDomain, transactionRules } from './index.js';
 
 // Mock Google APIs (Calendar, Drive, Gmail)
@@ -541,6 +542,68 @@ describe('Transaction Handler Logic', () => {
   });
 
   describe('Eversource', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it.each([
+      ['Statement Date:\n11/30/26', '12345678901_12345678_20261201.pdf', 'Eversource_2026-11-30.pdf'],
+      ['Statement Date: 02/30/2026', '12345678901_12345678_20261201.pdf', 'Eversource_2026-12-01.pdf'],
+      ['Amount due on 12/25/26', '12345678901_12345678_20260230.pdf', '12345678901_12345678_20260230.pdf'],
+      [null, '12345678901_12345678_20261201.pdf', 'Eversource_2026-12-01.pdf'],
+      [null, 'Statement.pdf', 'Statement.pdf'],
+    ])(
+      'archives an Eversource PDF with statement text %s and attachment name %s',
+      async (statementText, attachmentName, fileName) => {
+        const getText = jest.spyOn(PDFParse.prototype, 'getText');
+        if (statementText === null) {
+          getText.mockRejectedValue(new Error('Password required'));
+        } else {
+          getText.mockResolvedValue({ text: statementText });
+        }
+        const buffer = Buffer.from('%PDF-1.7\n/Encrypt');
+        const get = jest.fn().mockResolvedValue({ data: { data: buffer.toString('base64url') } });
+        service.gmail = { users: { messages: { attachments: { get } } } };
+        const upload = jest.spyOn(service, 'uploadToDrive').mockResolvedValue();
+        const message = {
+          data: {
+            id: 'statement123',
+            internalDate: String(Date.UTC(2026, 9, 28, 12)),
+            payload: {
+              parts: [
+                {
+                  mimeType: 'text/plain',
+                  body: {
+                    data: Buffer.from(
+                      'From: Eversource Do Not Reply <noreply@notifications.eversource.com>\n'
+                    ).toString('base64url'),
+                  },
+                },
+                {
+                  mimeType: 'multipart/mixed',
+                  parts: [
+                    {
+                      mimeType: 'application/pdf',
+                      filename: attachmentName,
+                      body: { attachmentId: 'pdf' },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+
+        await expect(
+          service.handleTransaction({
+            from: 'forwarder@hotmail.com',
+            subject: 'FW: New Gas Bill from Eversource',
+            message,
+          })
+        ).resolves.toBe(true);
+        expect(get).toHaveBeenCalledWith({ userId: 'me', messageId: 'statement123', id: 'pdf' });
+        expect(upload).toHaveBeenCalledWith({ buffer, fileName }, 'House/Eversource Gas Bills');
+      }
+    );
+
     it('patches "Pay Gas Bill" event with amount', async () => {
       mockCalendar.events.list.mockResolvedValue({
         data: {
@@ -912,7 +975,7 @@ describe('Transaction Handler Logic', () => {
     it('updates existing file in Drive', async () => {
       const fileData = {
         buffer: Buffer.from('new-data'),
-        fileName: 'test.pdf',
+        fileName: "Customer's bill\\copy.pdf",
       };
       const folderPath = 'House/Bills';
 
@@ -926,6 +989,9 @@ describe('Transaction Handler Logic', () => {
 
       await service.uploadToDrive(fileData, folderPath);
 
+      expect(mockDrive.files.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: "name = 'Customer\\'s bill\\\\copy.pdf' and 'f2' in parents and trashed = false" })
+      );
       expect(mockDrive.files.update).toHaveBeenCalledWith(expect.objectContaining({ fileId: 'file_789' }));
       expect(mockDrive.files.create).not.toHaveBeenCalled();
     });

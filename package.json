@@ -1,23 +1,23 @@
 {
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": "24.x"
   },
   "dependencies": {
-    "@google-cloud/firestore": "^9.3.1",
+    "@google-cloud/firestore": "^9.4.1",
     "@google-cloud/functions-framework": "^5.0.5",
-    "dotenv": "^18.0.8",
-    "googleapis": "^186.0.0",
+    "dotenv": "^18.0.10",
+    "googleapis": "^190.0.0",
     "pdf-parse": "^2.4.5"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@eslint/json": "^2.1.1",
-    "eslint": "^10.13.0",
-    "eslint-config-prettier": "^10.1.8",
-    "globals": "^17.13.0",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "globals": "^17.14.0",
     "jest": "^30.5.2",
-    "prettier": "^3.9.10"
+    "prettier": "^3.10.1"
   },
   "overrides": {
     "rimraf": "^6.1.3"

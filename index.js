@@ -4,195 +4,12 @@ import { Firestore } from '@google-cloud/firestore';
 import { google } from 'googleapis';
 import { Readable } from 'stream';
 import { checkAndMarkMessageProcessed } from './deduplication.js';
+import { extractEmailBody } from './gmailMessage.js';
 import { logger } from './logger.js';
+import { transactionRules } from './transactionRules.js';
 
-/**
- * @typedef {Object} TransactionContext
- * @property {string} from - Sender header string.
- * @property {string} subject - Email subject line.
- * @property {string} subj - Lowercased subject line.
- * @property {string} body - Lowercased email body text.
- * @property {Object} message - Gmail message object.
- */
-
-/**
- * @typedef {Object} TransactionRule
- * @property {string} name - Human-readable name of the rule.
- * @property {(context: TransactionContext) => boolean} matches - Determines if the rule applies to the email.
- * @property {(context: TransactionContext, service: TransactionAutomationService) => Promise<boolean>} execute - Executes the transaction action.
- */
-
-/**
- * Default transaction routing rules.
- * @type {Array<TransactionRule>}
- */
-export const transactionRules = [
-  {
-    name: 'National Grid Bill',
-    matches: ({ from, subj, body }) =>
-      (isFromDomain(from, 'nationalgridus.com') || /from:.*@(?:[a-zA-Z0-9-]+\.)*nationalgridus\.com\b/i.test(body)) &&
-      subj.includes('national grid bill'),
-    execute: async ({ subject }, service) => {
-      logger.log(`⚡ Checking National Grid bill for "${subject}"`);
-      try {
-        if (!service.nationalGrid) {
-          const { default: NationalGridClient } = await import('./NationalGridClient.js');
-          service.nationalGrid = new NationalGridClient();
-        }
-
-        const billData = await service.nationalGrid.getCurrentBill();
-        await service.uploadToDrive(billData, 'House/National Grid Bills');
-        return true;
-      } catch (e) {
-        logger.error(`❌ Failed to process National Grid bill: ${e.message}`);
-        return false;
-      }
-    },
-  },
-  {
-    name: 'Sunrun Bill',
-    matches: ({ from, subj, body }) =>
-      (isFromDomain(from, 'sunrun.com') || /from:.*@(?:[a-zA-Z0-9-]+\.)*sunrun\.com\b/i.test(body)) &&
-      subj.includes('sunrun bill'),
-    execute: async ({ subject, message }, service) => {
-      logger.log(`☀️ Checking Sunrun bill for "${subject}"`);
-      try {
-        if (!service.sunrun) {
-          const { default: SunrunClient } = await import('./SunrunClient.js');
-          service.sunrun = new SunrunClient();
-        }
-
-        const billData = await service.sunrun.getBillFromMessage(message, service.gmail);
-        if (!billData) {
-          return false;
-        }
-
-        await service.uploadToDrive(billData, 'House/Sunrun Bills');
-        return true;
-      } catch (e) {
-        logger.error(`❌ Failed to process Sunrun bill: ${e.message}`);
-        return false;
-      }
-    },
-  },
-  {
-    name: 'Capital One Withdrawal Notice',
-    matches: ({ from, subj }) => isFromDomain(from, 'capitalone.com') && subj.includes('withdrawal notice'),
-    execute: async ({ subject, body }, service) => {
-      logger.log(`🏦 Checking Capital One withdrawal notice for "${subject}"`);
-
-      if (body.includes('att has initiated')) {
-        return await service.processCalendarEvents('Pay AT&T', {
-          action: 'delete',
-          monthOffset: 0,
-        });
-      } else if (body.includes('lowes has initiated')) {
-        return await service.processCalendarEvents('Pay Lowes', {
-          action: 'delete',
-          monthOffset: 0,
-        });
-      } else if (body.includes('eastern bank has initiated')) {
-        return await service.processCalendarEvents('Pay Eastern Savings', {
-          action: 'delete',
-          monthOffset: 0,
-        });
-      } else if (body.includes('sunrun has initiated')) {
-        return await service.processCalendarEvents('Sunrun withdrawal', {
-          action: 'delete',
-          monthOffset: 0,
-        });
-      } else if (body.includes('verizon has initiated')) {
-        return await service.processCalendarEvents('Verizon withdrawal', {
-          action: 'delete',
-          monthOffset: 0,
-        });
-      } else if (body.includes('comcast-xfinity has initiated')) {
-        return await service.checkComcastPayment(body);
-      }
-      return false;
-    },
-  },
-  {
-    name: 'Amex Card Payment',
-    matches: ({ from, subj }) => isFromDomain(from, 'americanexpress.com') && subj.includes('received your payment'),
-    execute: async ({ subject }, service) => {
-      logger.log(`💳 Checking for Amex card payments for "${subject}"`);
-      return await service.processCalendarEvents('Pay Amex', {
-        action: 'delete',
-        monthOffset: 1,
-      });
-    },
-  },
-  {
-    name: 'Chase Card Payment',
-    matches: ({ from, subj }) =>
-      isFromDomain(from, 'chase.com') && subj.includes('your credit card payment is scheduled'),
-    execute: async ({ subject }, service) => {
-      logger.log(`🔍 Checking for Chase card payments for "${subject}"`);
-      return await service.processCalendarEvents('Pay Chase', {
-        action: 'delete',
-        monthOffset: 1,
-      });
-    },
-  },
-  {
-    name: 'Chase Mortgage Payment',
-    matches: ({ from, subj }) =>
-      isFromDomain(from, 'chase.com') && subj.includes('you scheduled your mortgage payment'),
-    execute: async ({ subject }, service) => {
-      logger.log(`🏠 Checking for Chase mortgage payments: "${subject}"`);
-      return await service.processCalendarEvents('Pay mortgage', {
-        action: 'delete',
-        monthOffset: 1,
-      });
-    },
-  },
-  {
-    name: 'Chase Checking Transfer',
-    matches: ({ from, subj }) =>
-      isFromDomain(from, 'chase.com') && subj.startsWith('you sent $') && subj.includes(' from account ending in'),
-    execute: async ({ subject, body }, service) => {
-      logger.log(`🏦 Checking Chase transfer alert: "${subject}"`);
-
-      if (/\blowes\b/.test(body)) {
-        return await service.processCalendarEvents('Pay Lowes', {
-          action: 'delete',
-          monthOffset: 0,
-        });
-      }
-      return false;
-    },
-  },
-  {
-    name: 'Chase Comcast Payment',
-    matches: ({ from, subj }) => isFromDomain(from, 'chase.com') && subj.includes('transaction with comcast / xfinity'),
-    execute: async ({ subject }, service) => {
-      return await service.checkComcastPayment(subject);
-    },
-  },
-  {
-    name: 'Chase Eversource Payment',
-    matches: ({ from, subj }) => isFromDomain(from, 'chase.com') && subj.includes('transaction with spi*eversource'),
-    execute: async ({ subject }, service) => {
-      logger.log(`🔌 Checking for Eversource/Speedpay payments: "${subject}"`);
-      const amountMatch = subject.match(/\$([\d,]+(?:\.\d{2})?)/);
-      if (!amountMatch) {
-        logger.log(`No dollar amount found in "${subject}"`);
-        return false;
-      }
-      const amount = parseFloat(amountMatch[1].replace(/,/g, ''));
-      if (isNaN(amount)) {
-        logger.log(`Invalid Eversource amount in "${subject}"`);
-        return false;
-      }
-      return await service.processCalendarEvents('Pay Gas Bill', {
-        action: 'patch',
-        monthOffset: 0,
-        title: `Gas Bill - $${amount}`,
-      });
-    },
-  },
-];
+export { isFromDomain } from './gmailMessage.js';
+export { transactionRules };
 
 /**
  * Core processor for handling Gmail Pub/Sub events and executing financial transactions.
@@ -522,9 +339,10 @@ export class TransactionAutomationService {
     };
 
     try {
-      // Check if file exists
+      // Drive query literals escape apostrophes and backslashes.
+      const escapedName = fileData.fileName.replace(/['\\]/g, '\\$&');
       const existingFiles = await this.drive.files.list({
-        q: `name = '${fileData.fileName}' and '${parentId}' in parents and trashed = false`,
+        q: `name = '${escapedName}' and '${parentId}' in parents and trashed = false`,
         fields: 'files(id)',
         spaces: 'drive',
       });
@@ -674,74 +492,15 @@ export class TransactionAutomationService {
   }
 }
 
-/**
- * Checks if the sender email address matches the specified domain or its subdomains.
- *
- * @param {string} from - The From header string (e.g., 'Chase <no.reply.alerts@chase.com>' or 'no-reply@chase.com').
- * @param {string} domain - The domain to check against (e.g., 'chase.com').
- * @returns {boolean} True if the sender email domain exactly matches or is a subdomain of the target domain.
- */
-export function isFromDomain(from, domain) {
-  if (!from || typeof from !== 'string' || !domain || typeof domain !== 'string') {
-    return false;
-  }
-  const match = from.match(/<([^>]+)>/) || [null, from];
-  const email = (match[1] || '')
-    .replace(/["']/g, '')
-    .replace(/\s*\(.*?\)$/, '')
-    .trim()
-    .toLowerCase();
-  const atIndex = email.lastIndexOf('@');
-  if (atIndex === -1) {
-    return false;
-  }
-  const senderDomain = email.slice(atIndex + 1);
-  const targetDomain = domain.toLowerCase().replace(/^\.+/, '');
-  return senderDomain === targetDomain || senderDomain.endsWith(`.${targetDomain}`);
-}
-
-/**
- * Helper to extract email body.
- */
-function extractEmailBody(message) {
-  const payload = message?.data?.payload;
-  if (!payload) {
-    return '';
-  }
-
-  const decode = (data) => Buffer.from(data, 'base64').toString('utf8');
-
-  // Recursive function to find text content in nested parts
-  const findTextContent = (part) => {
-    // Check if this part has text content directly
-    if (part.mimeType === 'text/plain' && part.body?.data) {
-      return decode(part.body.data);
-    }
-
-    if (part.mimeType === 'text/html' && part.body?.data) {
-      return decode(part.body.data);
-    }
-
-    // Recursively search nested parts
-    if (part.parts) {
-      for (const subPart of part.parts) {
-        const content = findTextContent(subPart);
-        if (content) {
-          return content;
-        }
-      }
-    }
-
-    return '';
-  };
-
-  return findTextContent(payload);
-}
-
 // Initialize service outside the handler to reuse it across invocations
 const automationService = new TransactionAutomationService();
 
-// Main entry point
+/**
+ * Processes a Gmail Pub/Sub CloudEvent using the shared service.
+ *
+ * @param {Parameters<import('@google-cloud/functions-framework').CloudEventFunction>[0]} event - Incoming event.
+ * @returns {Promise<void>} Resolves after processing the event.
+ */
 const gmailPubSubHandler = (event) => automationService.handleEvent(event);
 
 // Register the function with the Functions Framework

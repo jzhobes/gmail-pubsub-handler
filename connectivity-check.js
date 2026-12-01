@@ -12,6 +12,12 @@ auth.setCredentials({ refresh_token });
 const gmail = google.gmail({ version: 'v1', auth });
 const calendar = google.calendar({ version: 'v3', auth });
 
+/**
+ * Checks Gmail access by listing recent message headers.
+ *
+ * @param {number} [limit=10] - Maximum number of messages to check.
+ * @returns {Promise<void>} Resolves after logging the results.
+ */
 export async function testGmailConnectivity(limit = 10) {
   console.log(`🔬 Listing up to ${limit} recent Gmail messages`);
   try {
@@ -43,6 +49,12 @@ export async function testGmailConnectivity(limit = 10) {
   }
 }
 
+/**
+ * Checks access to the configured Google Calendar.
+ *
+ * @param {number} [limit=10] - Maximum number of events to list.
+ * @returns {Promise<void>} Resolves after logging the results.
+ */
 export async function testCalendarConnectivity(limit = 10) {
   console.log(`🔬 Listing up to ${limit} events from calendar "${CALENDAR_NAME}"`);
   try {
@@ -76,6 +88,12 @@ export async function testCalendarConnectivity(limit = 10) {
   }
 }
 
+/**
+ * Runs the Gmail and Calendar connectivity checks in sequence.
+ *
+ * @param {number} [limit=10] - Maximum number of items per service.
+ * @returns {Promise<void>} Resolves after both checks finish.
+ */
 export async function runConnectivitySmokeTest(limit = 10) {
   await testGmailConnectivity(limit);
   await testCalendarConnectivity(limit);

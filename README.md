@@ -32,6 +32,23 @@ Gmail → Pub/Sub Topic → Cloud Run → Google Calendar
 | `FIRESTORE_COLLECTION`      | ✅       | Name of the Firestore collection used to persist the latest Gmail history IDs per mailbox.                                           |
 | `CALENDAR_NAME`             | ✅       | Google Calendar display name that will be queried and updated by the payment handlers.                                               |
 | `NATIONAL_GRID_CREDENTIALS` | ❌       | (Optional) JSON string containing `signInName`, `password`, `accountNumber`, and `subscriptionKey` for National Grid account access. |
+| `EVERSOURCE_PDF_PASSWORD`   | ❌       | Five-digit mailing ZIP code used to read the statement date in password-protected Eversource PDFs.                                   |
+
+## Eversource Gas Bills
+
+1. Sign in to Eversource. If you haven’t enrolled in paperless billing, select **Go Paperless** from **Account Overview**. Paperless billing starts with your next billing cycle.
+2. Once enrolled, open **Alert Settings** and select **Paperless Billing Options**.
+3. Select **Attach my bill (password-protected PDF) to the email** and click **Save**.
+
+The statement email must reach the Gmail inbox this service monitors. Set the password to the account’s five-digit mailing ZIP code, including any leading zero.
+
+```ini
+EVERSOURCE_PDF_PASSWORD="<ZIP>"
+```
+
+The handler saves the original password-protected PDF to `House/Eversource Gas Bills` in Drive. It names the file `Eversource_YYYY-MM-DD.pdf` using the date printed on the statement. If the statement date is unavailable, it uses the trailing `YYYYMMDD` date in the attachment filename. If neither date is valid, it keeps the original attachment filename.
+
+The Chase Eversource payment alert updates the gas bill calendar event. The Eversource statement email triggers the Drive upload.
 
 ## OAuth Setup
 

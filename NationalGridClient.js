@@ -20,18 +20,41 @@ const CONFIRMED_URL = `${BASE_URL}/api/CombinedSigninAndSignup/confirmed`;
 const POLICY = 'B2C_1A_NationalGrid_convert_merge_signin';
 
 // PKCE Helper Functions
+/**
+ * Encodes bytes as unpadded base64url for PKCE.
+ *
+ * @param {Buffer} str - Bytes to encode.
+ * @returns {string} Base64url representation.
+ */
 function base64URLEncode(str) {
   return str.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
 }
 
+/**
+ * Computes a SHA-256 digest.
+ *
+ * @param {Buffer | string} buffer - Data to hash.
+ * @returns {Buffer} Binary digest.
+ */
 function sha256(buffer) {
   return crypto.createHash('sha256').update(buffer).digest();
 }
 
+/**
+ * Generates a random PKCE code verifier.
+ *
+ * @returns {string} Base64url-encoded verifier.
+ */
 function generateVerifier() {
   return base64URLEncode(crypto.randomBytes(32));
 }
 
+/**
+ * Derives the S256 PKCE challenge from a verifier.
+ *
+ * @param {string} verifier - PKCE code verifier.
+ * @returns {string} Base64url-encoded challenge.
+ */
 function generateChallenge(verifier) {
   return base64URLEncode(sha256(verifier));
 }
@@ -40,6 +63,9 @@ function generateChallenge(verifier) {
  * Helper class for managing cookies during the authentication flow.
  */
 class CookieJar {
+  /**
+   * Starts with an empty cookie store.
+   */
   constructor() {
     this.cookies = new Map();
   }
@@ -98,6 +124,9 @@ class CookieJar {
  * and PDF bill downloading.
  */
 export default class NationalGridClient {
+  /**
+   * Initializes a client without an authenticated session.
+   */
   constructor() {
     this.cookieJar = new CookieJar();
     this.accessToken = null;

@@ -1,4 +1,5 @@
 import { PDFParse } from 'pdf-parse';
+import { extractPdfAttachment } from './gmailAttachments.js';
 
 export default class SunrunClient {
   /**
@@ -73,6 +74,12 @@ export default class SunrunClient {
       const billingEndDateStr = billingMatch[2]; // "10/31" or "Nov 14"
       const dueDateStr = dueMatch[1]; // "11/16/2023"
 
+      /**
+       * Parses the month and day from a Sunrun billing date.
+       *
+       * @param {string} str - Date in M/D or abbreviated month and day format.
+       * @returns {{month: number, day: number}} Parsed date components.
+       */
       const parseDatePart = (str) => {
         if (str.includes('/')) {
           const [m, d] = str.split('/').map(Number);
@@ -111,6 +118,12 @@ export default class SunrunClient {
         year = dueYear - 1;
       }
 
+      /**
+       * Formats a date component with at least two digits.
+       *
+       * @param {number} n - Month or day number.
+       * @returns {string} Zero-padded component.
+       */
       const pad = (n) => n.toString().padStart(2, '0');
       return `${year}-${pad(billEndMonth)}-${pad(billEndDay)}`;
     } catch (e) {
@@ -124,48 +137,13 @@ export default class SunrunClient {
   }
 
   /**
-   * Extracts the first PDF attachment from a Gmail message.
+   * Retrieves the first PDF attachment from a Sunrun email.
    *
-   * @param {Object} message - Gmail message object
-   * @param {Object} gmailService - Gmail API service
-   * @returns {Promise<{data: Buffer, filename: string} | null>}
+   * @param {{data: import('googleapis').gmail_v1.Schema$Message}} message - Gmail message response.
+   * @param {import('googleapis').gmail_v1.Gmail} gmailService - Gmail API client.
+   * @returns {Promise<{data: Buffer, filename: string} | null>} Attachment details, or null if unavailable.
    */
   async extractPdfAttachment(message, gmailService) {
-    const parts = message.data.payload.parts || [];
-
-    // Recursively search for PDF attachments
-    const findPdfPart = (parts) => {
-      for (const part of parts) {
-        // Check if this part is a PDF
-        if (part.mimeType === 'application/pdf' && part.body?.attachmentId) {
-          return part;
-        }
-        // Recursively check nested parts
-        if (part.parts) {
-          const found = findPdfPart(part.parts);
-          if (found) {
-            return found;
-          }
-        }
-      }
-      return null;
-    };
-
-    const pdfPart = findPdfPart(parts);
-    if (!pdfPart) {
-      return null;
-    }
-
-    // Download the attachment
-    const attachment = await gmailService.users.messages.attachments.get({
-      userId: 'me',
-      messageId: message.data.id,
-      id: pdfPart.body.attachmentId,
-    });
-
-    return {
-      data: Buffer.from(attachment.data.data, 'base64'),
-      filename: pdfPart.filename || 'attachment.pdf',
-    };
+    return extractPdfAttachment(message, gmailService);
   }
 }
