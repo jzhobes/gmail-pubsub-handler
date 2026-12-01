@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { jest } from '@jest/globals';
 import { PDFParse } from 'pdf-parse';
 import { TransactionAutomationService, isFromDomain, transactionRules } from './index.js';
@@ -550,16 +551,18 @@ describe('Transaction Handler Logic', () => {
       ['Amount due on 12/25/26', '12345678901_12345678_20260230.pdf', '12345678901_12345678_20260230.pdf'],
       [null, '12345678901_12345678_20261201.pdf', 'Eversource_2026-12-01.pdf'],
       [null, 'Statement.pdf', 'Statement.pdf'],
+      [null, 'Statement.pdf', null, '00000'],
     ])(
       'archives an Eversource PDF with statement text %s and attachment name %s',
-      async (statementText, attachmentName, fileName) => {
+      async (statementText, attachmentName, fileName, password = '12345') => {
+        service.config.EVERSOURCE_PDF_PASSWORD = password;
         const getText = jest.spyOn(PDFParse.prototype, 'getText');
         if (statementText === null) {
           getText.mockRejectedValue(new Error('Password required'));
         } else {
           getText.mockResolvedValue({ text: statementText });
         }
-        const buffer = Buffer.from('%PDF-1.7\n/Encrypt');
+        const buffer = await readFile(new URL('./test-fixtures/eversource-encrypted.pdf', import.meta.url));
         const get = jest.fn().mockResolvedValue({ data: { data: buffer.toString('base64url') } });
         service.gmail = { users: { messages: { attachments: { get } } } };
         const upload = jest.spyOn(service, 'uploadToDrive').mockResolvedValue();
@@ -598,9 +601,20 @@ describe('Transaction Handler Logic', () => {
             subject: 'FW: New Gas Bill from Eversource',
             message,
           })
-        ).resolves.toBe(true);
+        ).resolves.toBe(Boolean(fileName));
         expect(get).toHaveBeenCalledWith({ userId: 'me', messageId: 'statement123', id: 'pdf' });
-        expect(upload).toHaveBeenCalledWith({ buffer, fileName }, 'House/Eversource Gas Bills');
+        if (!fileName) {
+          expect(upload).not.toHaveBeenCalled();
+          return;
+        }
+        expect(upload).toHaveBeenCalledWith({ buffer: expect.any(Buffer), fileName }, 'House/Eversource Gas Bills');
+        const [file] = upload.mock.calls[0];
+        const parser = new PDFParse({ data: new Uint8Array(file.buffer) });
+        try {
+          await expect(parser.getInfo()).resolves.toMatchObject({ total: 1 });
+        } finally {
+          await parser.destroy();
+        }
       }
     );
 

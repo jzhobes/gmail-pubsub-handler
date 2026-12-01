@@ -1,3 +1,4 @@
+import { Worker } from 'node:worker_threads';
 import { extractPdfAttachment } from './gmailAttachments.js';
 import { isFromDomain } from './gmailMessage.js';
 import { logger } from './logger.js';
@@ -102,11 +103,12 @@ export const transactionRules = [
           return false;
         }
 
-        const statementDate = await getEversourceStatementDate(attachment.data, service.config.EVERSOURCE_PDF_PASSWORD);
+        const buffer = await unlockEversourcePdf(attachment.data, service.config.EVERSOURCE_PDF_PASSWORD);
+        const statementDate = await getEversourceStatementDate(buffer);
         const attachmentDate = attachment.filename.match(/(?:^|_)(\d{4})(\d{2})(\d{2})\.pdf$/i);
         const billDate = statementDate ?? (attachmentDate ? validIsoDate(attachmentDate.slice(1).join('-')) : null);
         const fileName = billDate ? `Eversource_${billDate}.pdf` : attachment.filename;
-        await service.uploadToDrive({ buffer: attachment.data, fileName }, 'House/Eversource Gas Bills');
+        await service.uploadToDrive({ buffer, fileName }, 'House/Eversource Gas Bills');
         return true;
       } catch (error) {
         logger.error(`❌ Failed to archive the Eversource gas bill: ${error.message}`);
@@ -227,15 +229,34 @@ function validIsoDate(date) {
 }
 
 /**
+ * Removes PDF encryption in a worker because QPDF can set the process exit code.
+ *
+ * @param {Buffer} buffer - Original statement bytes.
+ * @param {string} [password] - Mailing ZIP code for a protected statement.
+ * @returns {Promise<Buffer>} PDF bytes that can be opened without a password.
+ */
+function unlockEversourcePdf(buffer, password) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./decryptPdfWorker.js', import.meta.url), {
+      workerData: { buffer, password },
+      stderr: true,
+    });
+    worker.stderr.resume();
+    worker.once('message', (bytes) => resolve(Buffer.from(bytes)));
+    worker.once('error', reject);
+    worker.once('exit', () => reject(new Error('Could not unlock the Eversource PDF. Check EVERSOURCE_PDF_PASSWORD.')));
+  });
+}
+
+/**
  * Reads the statement date printed in an Eversource PDF.
  *
- * @param {Buffer} buffer - Original PDF bytes.
- * @param {string} [password] - Mailing ZIP code for a password-protected PDF.
+ * @param {Buffer} buffer - Unlocked PDF bytes.
  * @returns {Promise<string | null>} The date in YYYY-MM-DD format, or null if no valid date can be read.
  */
-async function getEversourceStatementDate(buffer, password) {
+async function getEversourceStatementDate(buffer) {
   const { PDFParse } = await import('pdf-parse');
-  const parser = new PDFParse({ data: new Uint8Array(buffer), password });
+  const parser = new PDFParse({ data: new Uint8Array(buffer) });
   try {
     const { text } = await parser.getText();
     const match = text.match(/\bStatement\s+Date:\s*(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/i);
@@ -251,7 +272,7 @@ async function getEversourceStatementDate(buffer, password) {
     logger.warn('Eversource PDF has no valid statement date.');
     return null;
   } catch {
-    logger.warn('Could not read the Eversource PDF statement date. Check EVERSOURCE_PDF_PASSWORD.');
+    logger.warn('Could not read the statement date from the unlocked Eversource PDF.');
     return null;
   } finally {
     await parser.destroy();
