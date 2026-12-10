@@ -83,7 +83,7 @@ Processed emails are automatically marked as read.
 
 Run `pnpm run renew:gmail-watch` once a day from a Cloud Run Job triggered by Cloud Scheduler. The job renews Gmail's push watch for the topic that already feeds the handler and logs the new expiration. It uses the existing Gmail OAuth credentials. It does not advance the handler's Firestore history cursor.
 
-1. Create a Cloud Run Job from the built application image. Set its command to `node` and its argument to `renewGmailWatch.js`. Use one task and give its runtime service account access to the existing `GMAIL_OAUTH_CREDENTIALS` secret.
+1. Create a Cloud Run Job from the built application image. For a Google Cloud buildpack image, set the container command to `/cnb/lifecycle/launcher` and its arguments to `node /workspace/renewGmailWatch.js`. Use one task and give its runtime service account access to the existing `GMAIL_OAUTH_CREDENTIALS` secret.
 2. Set `GMAIL_PUBSUB_TOPIC` to the fully qualified topic, such as `projects/project-alfred-bot/topics/gmail`. The OAuth client's Google Cloud project must match the topic's project, and Gmail's push service account needs publish access on that topic.
 3. Execute the job once with `gcloud run jobs execute JOB_NAME --region=REGION --wait`. Verify that the job logs a future expiration and that the watch's initial push notification reaches the handler.
 4. [Schedule the Cloud Run Job](https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule) daily with a service account that can invoke that job. Verify a scheduled execution succeeds before disabling the old `refreshGmailWatch` Apps Script trigger.
