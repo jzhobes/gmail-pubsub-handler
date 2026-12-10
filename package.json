@@ -1,7 +1,8 @@
 {
   "type": "module",
   "engines": {
-    "node": "24.x"
+    "node": "24.x",
+    "pnpm": "12.28.0"
   },
   "dependencies": {
     "@google-cloud/firestore": "^9.4.1",
@@ -15,23 +16,21 @@
     "@eslint/js": "^10.0.1",
     "@eslint/json": "^2.1.1",
     "eslint": "^10.16.0",
-    "eslint-config-prettier": "^10.1.9",
-    "globals": "^17.14.0",
+    "eslint-config-prettier": "^10.2.0",
+    "globals": "^17.15.0",
     "jest": "^30.5.2",
-    "prettier": "^3.10.1"
-  },
-  "overrides": {
-    "rimraf": "^6.1.3"
+    "prettier": "^3.10.2"
   },
   "scripts": {
     "start": "functions-framework --target=gmailPubSubHandler",
+    "renew:gmail-watch": "node renewGmailWatch.js",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "fix": "npm run format && npm run lint:fix",
-    "validate": "npm run format:check && npm run lint && npm run test",
-    "validate:fix": "npm run fix && npm run test",
+    "fix": "pnpm run format && pnpm run lint:fix",
+    "validate": "pnpm run format:check && pnpm run lint && pnpm run test",
+    "validate:fix": "pnpm run fix && pnpm run test",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --no-watchman",
     "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --no-watchman --coverage",
     "test:connectivity": "node connectivity-check.js"

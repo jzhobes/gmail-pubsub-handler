@@ -79,6 +79,15 @@ Processed emails are automatically marked as read.
 
 ## Deployment
 
+### Gmail Watch Renewal
+
+Run `pnpm run renew:gmail-watch` once a day from a Cloud Run Job triggered by Cloud Scheduler. The job renews Gmail's push watch for the topic that already feeds the handler and logs the new expiration. It uses the existing Gmail OAuth credentials. It does not advance the handler's Firestore history cursor.
+
+1. Create a Cloud Run Job from the built application image. Set its command to `node` and its argument to `renewGmailWatch.js`. Use one task and give its runtime service account access to the existing `GMAIL_OAUTH_CREDENTIALS` secret.
+2. Set `GMAIL_PUBSUB_TOPIC` to the fully qualified topic, such as `projects/project-alfred-bot/topics/gmail`. The OAuth client's Google Cloud project must match the topic's project, and Gmail's push service account needs publish access on that topic.
+3. Execute the job once with `gcloud run jobs execute JOB_NAME --region=REGION --wait`. Verify that the job logs a future expiration and that the watch's initial push notification reaches the handler.
+4. [Schedule the Cloud Run Job](https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule) daily with a service account that can invoke that job. Verify a scheduled execution succeeds before disabling the old `refreshGmailWatch` Apps Script trigger.
+
 ### Required OAuth Scopes
 
 - `https://www.googleapis.com/auth/gmail.readonly` - Read Gmail messages and history
@@ -119,10 +128,10 @@ Occurs when OAuth credentials lack required scopes. Regenerate refresh token wit
 
 ## Local Development
 
-- Install dependencies: `npm install`
-- Lint sources: `npm run lint`
-- Run the local Functions Framework: `npm start`
-- Run the Gmail/Calendar smoke test helper: `npm test` (or `node index.test.js 15` to raise the fetch limit)
+- Install dependencies: `pnpm install`
+- Lint sources: `pnpm run lint`
+- Run the local Functions Framework: `pnpm start`
+- Run the Gmail/Calendar smoke test helper: `pnpm test` (or `node index.test.js 15` to raise the fetch limit)
 
 The test harness expects the same environment variables/secret JSON that production uses.
 
@@ -133,7 +142,7 @@ The test harness expects the same environment variables/secret JSON that product
 Run the standard unit test suite (mocks external services):
 
 ```bash
-npm test
+pnpm test
 ```
 
 ### Integration Tests
@@ -145,7 +154,7 @@ To run integration tests that interact with real Gmail, Drive, and National Grid
 3. Run the tests:
 
 ```bash
-npm test -- --testNamePattern="INTEGRATION"
+pnpm test --testNamePattern="INTEGRATION"
 ```
 
 **Note:** Integration tests require real emails in your inbox to function (e.g., a real National Grid or Sunrun bill email).

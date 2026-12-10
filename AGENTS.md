@@ -42,6 +42,7 @@ Model capability and reasoning effort are separate dimensions. Examples below ar
 ## Coding Standards
 
 - Follow the existing relative ESM import style for local modules, including explicit file extensions such as `./logger.js`.
+- Write conditionals with braces and a multiline body, even when the body is a single statement.
 - Do not stage any changes you make (`git add`), and do not touch or unstage anything already staged (`git reset` / `git restore --staged`). Leave the existing staging area completely untouched unless explicitly asked.
 - Treat questions and opinion requests as read-only unless changes are explicitly requested.
 - Follow the existing Pub/Sub CloudEvent handler and `transactionRules` structure. Add Gmail automation by defining a rule with a `matches` predicate and an `execute` handler. Reuse existing service methods and helpers where they fit.
