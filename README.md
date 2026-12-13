@@ -59,6 +59,13 @@ Generate OAuth credentials using `refreshToken.js`:
 3. Run `node refreshToken.js` and follow the authorization flow
 4. Store the resulting JSON in Secret Manager
 
+### Required OAuth Scopes
+
+- `https://www.googleapis.com/auth/gmail.readonly` - Read Gmail messages and history
+- `https://www.googleapis.com/auth/gmail.modify` - Mark messages as read
+- `https://www.googleapis.com/auth/calendar` - Read/modify calendar events
+- `https://www.googleapis.com/auth/drive.file` - Upload bills to Google Drive
+
 ## Supported Email Automations
 
 The handler runs the first rule that matches an email. It marks the email as read only after the rule successfully saves a bill or changes a calendar event.
@@ -91,21 +98,22 @@ For Comcast/Xfinity, the amount has to be between $100 and $200, inclusive. The 
 
 ## Deployment
 
+Set the Cloud Build trigger to use [cloudbuild.yaml](cloudbuild.yaml) on pushes to `main`. Set environment-specific values under **Advanced → Substitution variables**.
+
+Each push builds one image, tags it with the commit SHA, and pushes it to Artifact Registry. Both the Cloud Run service and the renewal job use that same image.
+
 ### Gmail Watch Renewal
 
-Run `pnpm run renew:gmail-watch` once a day from a Cloud Run Job triggered by Cloud Scheduler. The job renews Gmail's push watch for the topic that already feeds the handler and logs the new expiration. It uses the existing Gmail OAuth credentials. It does not advance the handler's Firestore history cursor.
+Deploying a new image doesn't run the job. Cloud Scheduler runs it daily to keep Gmail push notifications active.
 
-1. Create a Cloud Run Job from the built application image. For a Google Cloud buildpack image, set the container command to `/cnb/lifecycle/launcher` and its arguments to `node /workspace/renewGmailWatch.js`. Use one task and give its runtime service account access to the existing `GMAIL_OAUTH_CREDENTIALS` secret.
-2. Set `GMAIL_PUBSUB_TOPIC` to the fully qualified topic, such as `projects/YOUR_PROJECT_ID/topics/gmail`. The OAuth client's Google Cloud project must match the topic's project, and Gmail's push service account needs publish access on that topic.
-3. Execute the job once with `gcloud run jobs execute JOB_NAME --region=REGION --wait`. Verify that the job logs a future expiration and that the watch's initial push notification reaches the handler.
-4. [Schedule the Cloud Run Job](https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule) daily with a service account that can invoke that job. Verify a scheduled execution succeeds before disabling the old `refreshGmailWatch` Apps Script trigger.
+**One-time setup**
 
-### Required OAuth Scopes
-
-- `https://www.googleapis.com/auth/gmail.readonly` - Read Gmail messages and history
-- `https://www.googleapis.com/auth/gmail.modify` - Mark messages as read
-- `https://www.googleapis.com/auth/calendar` - Read/modify calendar events
-- `https://www.googleapis.com/auth/drive.file` - Upload bills to Google Drive
+1. Before the first automated update, create a Cloud Run Job using the application's image and the name you set for `_JOB_NAME`. Use one task with the following settings.
+   - Command: `/cnb/lifecycle/launcher`
+   - Arguments: `node /workspace/renewGmailWatch.js`
+2. Give the job's service account access to `GMAIL_OAUTH_CREDENTIALS`. Set `GMAIL_PUBSUB_TOPIC` to the handler's topic (e.g., `projects/YOUR_PROJECT_ID/topics/gmail`). The topic and OAuth client must belong to the same project.
+3. Run `gcloud run jobs execute JOB_NAME --region=REGION --wait`. Check the logs for a future expiration and confirm the handler received the initial push notification.
+4. [Schedule the job](https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule) to run daily using a service account that can invoke it. If you're switching from Apps Script, wait for a successful scheduled run before disabling `refreshGmailWatch`.
 
 ### Service Account Permissions
 
