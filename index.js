@@ -98,7 +98,7 @@ export class TransactionAutomationService {
       // Decode Base64 → JSON
       const dataStr = Buffer.from(message.data, 'base64').toString('utf8');
       const payload = JSON.parse(dataStr);
-      logger.log(`📩 Gmail Push payload: ${JSON.stringify(payload)}`);
+      logger.debug(`📩 Gmail Push payload: ${JSON.stringify(payload)}`);
 
       const email = payload.emailAddress || 'me';
       const newHistoryId = payload.historyId;
@@ -110,7 +110,7 @@ export class TransactionAutomationService {
 
       // Skip if this historyId is not newer than what we've already processed
       if (lastHistoryId !== null && lastHistoryId !== undefined && BigInt(newHistoryId) <= BigInt(lastHistoryId)) {
-        logger.log(
+        logger.skip(
           `⏭️ Skipping ${BigInt(newHistoryId) < BigInt(lastHistoryId) ? 'old' : 'duplicate'} historyId: ${newHistoryId} (last: ${lastHistoryId})`
         );
         return;
@@ -119,17 +119,17 @@ export class TransactionAutomationService {
       // Decide which historyId to start from
       const startId = lastHistoryId || newHistoryId;
 
-      logger.log(`🔍 Fetching Gmail history since ${startId}`);
+      logger.debug(`🔍 Fetching Gmail history since ${startId}`);
 
       try {
         const success = await this.processGmailHistory(startId);
         if (!success) {
-          logger.log('📬 Gmail History: No changes since last check');
+          logger.debug('📬 Gmail History: No changes since last check');
         }
 
         // Persist the latest historyId
         await docRef.set({ lastHistoryId: newHistoryId }, { merge: true });
-        logger.log(`✅ Updated Firestore lastHistoryId → ${newHistoryId}`);
+        logger.debug(`✅ Updated Firestore lastHistoryId → ${newHistoryId}`);
       } catch (apiErr) {
         if (apiErr?.response?.status === 400) {
           logger.warn(`⚠️ Invalid historyId detected. Resetting baseline. Error: ${apiErr.message}`);
@@ -137,7 +137,7 @@ export class TransactionAutomationService {
             const profile = await this.gmail.users.getProfile({ userId: 'me' });
             const resetHistoryId = profile.data.historyId;
             await docRef.set({ lastHistoryId: resetHistoryId }, { merge: true });
-            logger.log(`✅ Baseline reset → ${resetHistoryId}`);
+            logger.info(`✅ Baseline reset → ${resetHistoryId}`);
           } catch (resetErr) {
             logger.error(`❌ Failed to reset baseline: ${resetErr.message}`);
             throw resetErr;
@@ -209,7 +209,7 @@ export class TransactionAutomationService {
       };
     }
 
-    logger.log(`📬 Gmail History fetched: ${historyItems.length} items (Page token: ${pageToken || 'start'})`);
+    logger.debug(`📬 Gmail History fetched: ${historyItems.length} items (Page token: ${pageToken || 'start'})`);
 
     let processedCount = 0;
 
@@ -221,7 +221,7 @@ export class TransactionAutomationService {
           const isNewMessage = await checkAndMarkMessageProcessed(this.firestore, message.id);
 
           if (!isNewMessage) {
-            logger.log(`⏭️ Skipping already processed message: ${message.id}`);
+            logger.skip(`⏭️ Skipping already processed message: ${message.id}`);
             continue;
           }
 
@@ -286,11 +286,12 @@ export class TransactionAutomationService {
 
     for (const rule of this.rules) {
       if (rule.matches(context)) {
+        logger.match(rule.name, rule.icon);
         return await rule.execute(context, this);
       }
     }
 
-    logger.log(`📖 Ignoring email from "${from}" and subject "${subject}"`);
+    logger.skip(`📖 Ignoring email from "${from}" and subject "${subject}"`);
     return false;
   }
 
@@ -301,15 +302,15 @@ export class TransactionAutomationService {
    * @returns {Promise<boolean>}
    */
   async checkComcastPayment(text) {
-    logger.log(`🌐 Checking for Comcast/Xfinity payments: "${text}"`);
+    logger.debug(`🌐 Checking for Comcast/Xfinity payments: "${text}"`);
     const amountMatch = text.match(/\$([\d,]+(?:\.\d{2})?)/);
     if (!amountMatch) {
-      logger.log(`No dollar amount found in "${text}"`);
+      logger.skip(`No dollar amount found in "${text}"`);
       return false;
     }
     const amount = parseFloat(amountMatch[1].replace(/,/g, ''));
     if (isNaN(amount) || amount < 100 || amount > 200) {
-      logger.log(`Unexpected Comcast amount $${amount}, skipping.`);
+      logger.skip(`Unexpected Comcast amount $${amount}, skipping.`);
       return false;
     }
     return await this.processCalendarEvents('Comcast / Xfinity Withdrawal', {
@@ -359,7 +360,11 @@ export class TransactionAutomationService {
           ...commonParams,
           fileId: fileId,
         });
-        logger.log(`[ACTION] ☁️ Overwrote existing "${fileData.fileName}" in Drive (ID: ${file.data.id})`);
+        logger.action(
+          'Drive',
+          'OVERWRITE',
+          `☁️ Overwrote existing "${fileData.fileName}" in Drive (ID: ${file.data.id})`
+        );
       } else {
         // Create new file
         const file = await this.drive.files.create({
@@ -369,7 +374,7 @@ export class TransactionAutomationService {
             parents: [parentId],
           },
         });
-        logger.log(`[ACTION] ☁️ Uploaded new "${fileData.fileName}" to Drive (ID: ${file.data.id})`);
+        logger.action('Drive', 'UPLOAD', `☁️ Uploaded new "${fileData.fileName}" to Drive (ID: ${file.data.id})`);
       }
     } catch (e) {
       logger.error(`❌ Drive upload failed: ${e.message}`);
@@ -408,7 +413,7 @@ export class TransactionAutomationService {
         fields: 'id',
       });
 
-      logger.log(`[ACTION] 📁 Created folder "${name}" (ID: ${file.data.id})`);
+      logger.action('Drive', 'CREATE_FOLDER', `📁 Created folder "${name}" (ID: ${file.data.id})`);
       return file.data.id;
     } catch (error) {
       logger.error(`❌ Error finding/creating folder "${name}": ${error.message}`);
@@ -429,7 +434,7 @@ export class TransactionAutomationService {
         removeLabelIds: ['UNREAD'],
       },
     });
-    logger.log(`[ACTION] 📖 Marked email "${from}" and subject "${subject}" as read.`);
+    logger.action('Gmail', 'MARK_READ', `📖 Marked email "${from}" and subject "${subject}" as read.`);
   }
 
   /**
@@ -447,7 +452,7 @@ export class TransactionAutomationService {
       const calendarList = await this.calendar.calendarList.list();
       const targetCal = calendarList.data.items.find((c) => c.summary === this.calendarName);
       if (!targetCal) {
-        logger.log(`No calendar named "${this.calendarName}".`);
+        logger.warn(`No calendar named "${this.calendarName}".`);
         return false;
       }
 
@@ -460,7 +465,7 @@ export class TransactionAutomationService {
 
       const events = eventsRes.data.items.filter((e) => e.summary.startsWith(eventPrefix));
       if (!events.length) {
-        logger.log(`No "${eventPrefix}" reminders this month.`);
+        logger.skip(`No "${eventPrefix}" reminders this month.`);
         return false;
       }
 
@@ -468,20 +473,20 @@ export class TransactionAutomationService {
         if (action === 'delete') {
           const actualStart = e.originalStartTime || e.start;
           const eventDate = actualStart.date || new Date(actualStart.dateTime).toISOString().split('T')[0];
-          logger.log(`[ACTION] 🗑 Deleting "${e.summary}" on ${eventDate}`);
           await this.calendar.events.delete({
             calendarId: targetCal.id,
             eventId: e.id,
           });
+          logger.action('Calendar', 'DELETE', `🗑 Deleted "${e.summary}" on ${eventDate}`);
         } else if (action === 'patch') {
-          logger.log(`[ACTION] ✏️ Updating "${e.summary}" → "${title}"`);
           await this.calendar.events.patch({
             calendarId: targetCal.id,
             eventId: e.id,
             requestBody: { summary: title },
           });
+          logger.action('Calendar', 'UPDATE', `✏️ Updated "${e.summary}" → "${title}"`);
         } else {
-          logger.log(`⁉️ Unknown action "${action}"`);
+          logger.warn(`⁉️ Unknown action "${action}"`);
         }
       }
       return true;

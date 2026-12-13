@@ -1,4 +1,4 @@
-# Alfred Bot Gmail Pub/Sub Handler
+# Gmail Pub/Sub Handler
 
 This project deploys a Google Cloud Run service that reacts to Gmail push notifications delivered by **Pub/Sub**, loads recent Gmail message history, and orchestrates follow-up actions in Google Calendar and Google Drive.
 
@@ -59,23 +59,35 @@ Generate OAuth credentials using `refreshToken.js`:
 3. Run `node refreshToken.js` and follow the authorization flow
 4. Store the resulting JSON in Secret Manager
 
-## Supported Payment Handlers
+## Supported Email Automations
 
-The system automatically processes these payment confirmation emails:
+The handler runs the first rule that matches an email. It marks the email as read only after the rule successfully saves a bill or changes a calendar event.
 
-| Provider                     | Email Pattern                                                       | Action                                                                        |
-| ---------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| **National Grid**            | `nationalgridus.com` + "bill is ready"                              | Download PDF bill & upload to Drive                                           |
-| **Sunrun**                   | Subject "sunrun bill" + Sender/Body "sunrun"                        | Extract PDF attachment & upload to Drive                                      |
-| **American Express**         | `americanexpress.com` + "received your payment"                     | Delete "Pay Amex" reminders                                                   |
-| **Chase Credit Card**        | `chase.com` + "credit card payment is scheduled"                    | Delete "Pay Chase" reminders                                                  |
-| **Chase Mortgage**           | `chase.com` + "you scheduled your mortgage payment"                 | Delete "Pay mortgage" reminders                                               |
-| **Lowe's Checking Transfer** | `chase.com` + "you sent $... from account ending in" + body "Lowes" | Delete "Pay Lowes" reminders                                                  |
-| **Comcast/Xfinity**          | `chase.com` + "transaction with comcast / xfinity"                  | Delete "Comcast / Xfinity Withdrawal" reminders                               |
-| **Eversource**               | `chase.com` + "transaction with spi\*eversource"                    | Update "Pay Gas Bill" with amount                                             |
-| **Capital One Withdrawals**  | `capitalone.com` + "withdrawal notice"                              | Delete various bill reminders (AT&T, Lowes, Eastern Savings, Sunrun, Verizon) |
+### Bill Archiving
 
-Processed emails are automatically marked as read.
+The handler also recognizes forwarded bills from all three providers. The subject still needs to match, and the provider's domain needs to appear in either the sender's address or a forwarded `From:` line in the email body.
+
+| Provider                            | Sender domain        | Subject contains               | What gets saved in Drive                                                         |
+| ----------------------------------- | -------------------- | ------------------------------ | -------------------------------------------------------------------------------- |
+| National Grid                       | `nationalgridus.com` | `national grid bill`           | The latest PDF from National Grid's website goes in `House/National Grid Bills`. |
+| Sunrun                              | `sunrun.com`         | `sunrun bill`                  | The attached PDF goes in `House/Sunrun Bills`.                                   |
+| [Eversource](#eversource-gas-bills) | `eversource.com`     | The word `bill` or `statement` | An unlocked copy of the attached PDF goes in `House/Eversource Gas Bills`.       |
+
+### Payment Confirmations
+
+“Current” and “Next” are relative to when the handler processes the email. For example, a mortgage confirmation processed in December deletes all January reminders whose titles start with `Pay mortgage`.
+
+| Sender                                   | What to look for in the email                                                                            | Month   | Calendar action                                                                                                                                    |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| American Express (`americanexpress.com`) | Subject contains `received your payment`                                                                 | Next    | Delete `Pay Amex`                                                                                                                                  |
+| Chase (`chase.com`)                      | Subject contains `your credit card payment is scheduled`                                                 | Next    | Delete `Pay Chase`                                                                                                                                 |
+| Chase                                    | Subject contains `you scheduled your mortgage payment`                                                   | Next    | Delete `Pay mortgage`                                                                                                                              |
+| Chase                                    | Subject starts with `you sent $` and includes ` from account ending in`. Body includes the word `Lowes`. | Current | Delete `Pay Lowes`                                                                                                                                 |
+| Chase                                    | Subject contains `transaction with comcast / xfinity` and the amount                                     | Current | Delete `Comcast / Xfinity Withdrawal`                                                                                                              |
+| Chase                                    | Subject contains `transaction with spi*eversource` and the amount                                        | Current | Rename `Pay Gas Bill` to `Gas Bill - $<amount>`                                                                                                    |
+| Capital One (`capitalone.com`)           | Subject contains `withdrawal notice`. The body identifies who initiated the withdrawal.                  | Current | Delete `Pay AT&T`, `Pay Lowes`, `Pay Eastern Savings` (Eastern Bank), `Sunrun withdrawal`, `Verizon withdrawal`, or `Comcast / Xfinity Withdrawal` |
+
+For Comcast/Xfinity, the amount has to be between $100 and $200, inclusive. The handler checks the subject for Chase and the email body for Capital One. If the amount is missing or outside that range, the reminder stays on the calendar.
 
 ## Deployment
 
@@ -84,7 +96,7 @@ Processed emails are automatically marked as read.
 Run `pnpm run renew:gmail-watch` once a day from a Cloud Run Job triggered by Cloud Scheduler. The job renews Gmail's push watch for the topic that already feeds the handler and logs the new expiration. It uses the existing Gmail OAuth credentials. It does not advance the handler's Firestore history cursor.
 
 1. Create a Cloud Run Job from the built application image. For a Google Cloud buildpack image, set the container command to `/cnb/lifecycle/launcher` and its arguments to `node /workspace/renewGmailWatch.js`. Use one task and give its runtime service account access to the existing `GMAIL_OAUTH_CREDENTIALS` secret.
-2. Set `GMAIL_PUBSUB_TOPIC` to the fully qualified topic, such as `projects/project-alfred-bot/topics/gmail`. The OAuth client's Google Cloud project must match the topic's project, and Gmail's push service account needs publish access on that topic.
+2. Set `GMAIL_PUBSUB_TOPIC` to the fully qualified topic, such as `projects/YOUR_PROJECT_ID/topics/gmail`. The OAuth client's Google Cloud project must match the topic's project, and Gmail's push service account needs publish access on that topic.
 3. Execute the job once with `gcloud run jobs execute JOB_NAME --region=REGION --wait`. Verify that the job logs a future expiration and that the watch's initial push notification reaches the handler.
 4. [Schedule the Cloud Run Job](https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule) daily with a service account that can invoke that job. Verify a scheduled execution succeeds before disabling the old `refreshGmailWatch` Apps Script trigger.
 
@@ -103,26 +115,47 @@ Run `pnpm run renew:gmail-watch` once a day from a Cloud Run Job triggered by Cl
 | `service-<project>@serverless-robot-prod.iam.gserviceaccount.com` | Secret Manager Secret Accessor         |
 | `gmail-api-push@system.gserviceaccount.com`                       | Pub/Sub Publisher                      |
 
-## Example Log Output
+## Reading the Logs
 
+If you just want to see what changed, set **Severity** to **Notice** in the Cloud Run Logs tab. You'll see completed actions, warnings, and errors without having to scroll through all the `POST 204` entries.
+
+If you're trying to figure out why a reminder is still on your calendar, switch back to **Default** to see everything.
+
+| Tag           | Severity | What it tells you                           |
+| ------------- | -------- | ------------------------------------------- |
+| ⚪ `[SKIP]`   | Debug    | Why the handler skipped a message or a step |
+| 🔵 `[MATCH]`  | Info     | Which rule matched the email                |
+| 🟣 `[ACTION]` | Notice   | What changed in Calendar, Drive, or Gmail   |
+
+For example, a mortgage payment confirmation might look like this in the logs.
+
+```text
+🔵 [MATCH] 🏠 Chase Mortgage Payment
+🟣 [ACTION] 🗑 Deleted "Pay mortgage" on 2027-01-01
+🟣 [ACTION] 📖 Marked email "Chase <alerts@example.com>" and subject "You scheduled your mortgage payment" as read.
 ```
-📩 Gmail Push payload: {"emailAddress":"example@gmail.com","historyId":"123456"}
-🔍 Fetching Gmail history since 123456
-📬 Gmail History fetched: 44 items
-❌ Gmail API error: Requested entity was not found.
+
+A `[MATCH]` on its own just means the email matched a rule. If you'd already deleted the reminder, you'd see a `[SKIP]` for the missing reminder instead of a Calendar `[ACTION]`.
+
+In Logs Explorer, you can filter by `jsonPayload.tag` or `jsonPayload.rule`. Actions also include `service` and `operation`. For example, to see just the reminders the handler deleted, use this filter.
+
+```text
+jsonPayload.tag="ACTION"
+jsonPayload.service="Calendar"
+jsonPayload.operation="DELETE"
 ```
 
-## Common Errors
+## Troubleshooting
 
-### ❌ `Requested entity was not found`
+❌ `Requested entity was not found`
 
 Occurs when Gmail’s history ID has expired or been invalidated. You must reset the stored `historyId` in Firestore by deleting the document for that email address.
 
-### ⚠️ `No message data found.`
+⚠️ `No message data found.`
 
 Indicates the Pub/Sub message payload was empty or malformed.
 
-### ❌ `Request had insufficient authentication scopes`
+❌ `Request had insufficient authentication scopes`
 
 Occurs when OAuth credentials lack required scopes. Regenerate refresh token with all required scopes using `refreshToken.js`.
 
@@ -161,4 +194,4 @@ pnpm test --testNamePattern="INTEGRATION"
 
 ## License
 
-MIT License © 2025 John Ho
+[MIT License](LICENSE)

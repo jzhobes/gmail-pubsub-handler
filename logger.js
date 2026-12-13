@@ -17,8 +17,9 @@ export class Logger {
    *
    * @param {string} message The message to log.
    * @param {string} severity GCP severity level (DEBUG, INFO, WARNING, ERROR, etc.)
+   * @param {object} [fields] - Structured event metadata.
    */
-  #log(message, severity = 'DEFAULT') {
+  #log(message, severity, fields) {
     if (this.isDeployed) {
       // Structured logging for GCP: handles multi-line strings perfectly.
       // Cloud Logging will show this as a single entry, but you can expand it
@@ -26,6 +27,7 @@ export class Logger {
       console.log(
         JSON.stringify({
           severity,
+          ...fields,
           message: typeof message === 'string' ? message : JSON.stringify(message),
         })
       );
@@ -36,13 +38,16 @@ export class Logger {
     }
   }
 
-  /**
-   * Logs a message at the default severity.
-   *
-   * @param {unknown} msg - Message to log.
-   */
-  log(msg) {
-    this.#log(msg, 'DEFAULT');
+  action(service, operation, message) {
+    this.#log(`🟣 [ACTION] ${message}`, 'NOTICE', { tag: 'ACTION', service, operation });
+  }
+
+  match(rule, icon) {
+    this.#log(`🔵 [MATCH] ${icon} ${rule}`, 'INFO', { tag: 'MATCH', rule });
+  }
+
+  skip(message) {
+    this.#log(`⚪ [SKIP] ${message}`, 'DEBUG', { tag: 'SKIP' });
   }
 
   /**

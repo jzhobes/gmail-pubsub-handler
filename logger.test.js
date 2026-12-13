@@ -63,9 +63,29 @@ describe('Logger', () => {
       expect(logSpy).toHaveBeenCalledWith(JSON.stringify({ severity: 'WARNING', message: 'Careful now' }));
     });
 
-    it('log() defaults to severity DEFAULT', () => {
-      logger.log('Just a log');
-      expect(logSpy).toHaveBeenCalledWith(JSON.stringify({ severity: 'DEFAULT', message: 'Just a log' }));
+    it('emits searchable event fields and severity levels', () => {
+      logger.action('Calendar', 'DELETE', '🗑 Deleted reminder');
+      logger.match('Chase Mortgage Payment', '🏠');
+      logger.skip('Duplicate');
+      logger.debug('Fetching history');
+
+      expect(logSpy.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+        {
+          severity: 'NOTICE',
+          tag: 'ACTION',
+          service: 'Calendar',
+          operation: 'DELETE',
+          message: '🟣 [ACTION] 🗑 Deleted reminder',
+        },
+        {
+          severity: 'INFO',
+          tag: 'MATCH',
+          rule: 'Chase Mortgage Payment',
+          message: '🔵 [MATCH] 🏠 Chase Mortgage Payment',
+        },
+        { severity: 'DEBUG', tag: 'SKIP', message: '⚪ [SKIP] Duplicate' },
+        { severity: 'DEBUG', message: 'Fetching history' },
+      ]);
     });
 
     it('handles object payloads by stringifying them', () => {
@@ -83,6 +103,17 @@ describe('Logger', () => {
       delete process.env.FUNCTION_TARGET;
       delete process.env.FUNCTION_NAME;
       logger = new Logger();
+    });
+
+    it('keeps event prefixes readable locally', () => {
+      logger.action('Gmail', 'MARK_READ', '📖 Marked as read');
+      logger.match('Sunrun Bill', '☀️');
+      logger.skip('Duplicate');
+      expect(logSpy.mock.calls).toEqual([
+        ['🟣 [ACTION] 📖 Marked as read'],
+        ['🔵 [MATCH] ☀️ Sunrun Bill'],
+        ['⚪ [SKIP] Duplicate'],
+      ]);
     });
 
     it('info() calls console.log directly', () => {

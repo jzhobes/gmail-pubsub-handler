@@ -14,6 +14,7 @@ import { logger } from './logger.js';
 
 /**
  * @typedef {Object} TransactionRule
+ * @property {string} icon - Emoji for match logs.
  * @property {string} name - Human-readable name of the rule.
  * @property {(context: TransactionContext) => boolean} matches - Determines if the rule applies to the email.
  * @property {(context: TransactionContext, service: import('./index.js').TransactionAutomationService) => Promise<boolean>} execute - Executes the transaction action.
@@ -50,9 +51,9 @@ function matchBillNotice(domain, subjectPattern) {
 export const transactionRules = [
   {
     name: 'National Grid Bill',
+    icon: '⚡',
     matches: matchBillNotice('nationalgridus.com', /national grid bill/),
-    execute: async ({ subject }, service) => {
-      logger.log(`⚡ Checking National Grid bill for "${subject}"`);
+    execute: async (_context, service) => {
       try {
         if (!service.nationalGrid) {
           const { default: NationalGridClient } = await import('./NationalGridClient.js');
@@ -70,9 +71,9 @@ export const transactionRules = [
   },
   {
     name: 'Sunrun Bill',
+    icon: '☀️',
     matches: matchBillNotice('sunrun.com', /sunrun bill/),
-    execute: async ({ subject, message }, service) => {
-      logger.log(`☀️ Checking Sunrun bill for "${subject}"`);
+    execute: async ({ message }, service) => {
       try {
         if (!service.sunrun) {
           const { default: SunrunClient } = await import('./SunrunClient.js');
@@ -94,6 +95,7 @@ export const transactionRules = [
   },
   {
     name: 'Eversource Bill',
+    icon: '🔌',
     matches: matchBillNotice('eversource.com', /\b(?:bill|statement)\b/),
     execute: async ({ message }, service) => {
       try {
@@ -118,10 +120,9 @@ export const transactionRules = [
   },
   {
     name: 'Capital One Withdrawal Notice',
+    icon: '🏦',
     matches: ({ from, subj }) => isFromDomain(from, 'capitalone.com') && subj.includes('withdrawal notice'),
-    execute: async ({ subject, body }, service) => {
-      logger.log(`🏦 Checking Capital One withdrawal notice for "${subject}"`);
-
+    execute: async ({ body }, service) => {
       const reminder = capitalOneWithdrawalReminders.find(([phrase]) => body.includes(phrase));
       if (reminder) {
         return await service.processCalendarEvents(reminder[1], {
@@ -137,9 +138,9 @@ export const transactionRules = [
   },
   {
     name: 'Amex Card Payment',
+    icon: '💳',
     matches: ({ from, subj }) => isFromDomain(from, 'americanexpress.com') && subj.includes('received your payment'),
-    execute: async ({ subject }, service) => {
-      logger.log(`💳 Checking for Amex card payments for "${subject}"`);
+    execute: async (_context, service) => {
       return await service.processCalendarEvents('Pay Amex', {
         action: 'delete',
         monthOffset: 1,
@@ -148,10 +149,10 @@ export const transactionRules = [
   },
   {
     name: 'Chase Card Payment',
+    icon: '🔍',
     matches: ({ from, subj }) =>
       isFromDomain(from, 'chase.com') && subj.includes('your credit card payment is scheduled'),
-    execute: async ({ subject }, service) => {
-      logger.log(`🔍 Checking for Chase card payments for "${subject}"`);
+    execute: async (_context, service) => {
       return await service.processCalendarEvents('Pay Chase', {
         action: 'delete',
         monthOffset: 1,
@@ -160,10 +161,10 @@ export const transactionRules = [
   },
   {
     name: 'Chase Mortgage Payment',
+    icon: '🏠',
     matches: ({ from, subj }) =>
       isFromDomain(from, 'chase.com') && subj.includes('you scheduled your mortgage payment'),
-    execute: async ({ subject }, service) => {
-      logger.log(`🏠 Checking for Chase mortgage payments: "${subject}"`);
+    execute: async (_context, service) => {
       return await service.processCalendarEvents('Pay mortgage', {
         action: 'delete',
         monthOffset: 1,
@@ -172,11 +173,10 @@ export const transactionRules = [
   },
   {
     name: 'Chase Checking Transfer',
+    icon: '🏦',
     matches: ({ from, subj }) =>
       isFromDomain(from, 'chase.com') && subj.startsWith('you sent $') && subj.includes(' from account ending in'),
-    execute: async ({ subject, body }, service) => {
-      logger.log(`🏦 Checking Chase transfer alert: "${subject}"`);
-
+    execute: async ({ body }, service) => {
       if (/\blowes\b/.test(body)) {
         return await service.processCalendarEvents('Pay Lowes', {
           action: 'delete',
@@ -188,6 +188,7 @@ export const transactionRules = [
   },
   {
     name: 'Chase Comcast Payment',
+    icon: '🌐',
     matches: ({ from, subj }) => isFromDomain(from, 'chase.com') && subj.includes('transaction with comcast / xfinity'),
     execute: async ({ subject }, service) => {
       return await service.checkComcastPayment(subject);
@@ -195,17 +196,17 @@ export const transactionRules = [
   },
   {
     name: 'Chase Eversource Payment',
+    icon: '🔌',
     matches: ({ from, subj }) => isFromDomain(from, 'chase.com') && subj.includes('transaction with spi*eversource'),
     execute: async ({ subject }, service) => {
-      logger.log(`🔌 Checking for Eversource/Speedpay payments: "${subject}"`);
       const amountMatch = subject.match(/\$([\d,]+(?:\.\d{2})?)/);
       if (!amountMatch) {
-        logger.log(`No dollar amount found in "${subject}"`);
+        logger.skip(`No dollar amount found in "${subject}"`);
         return false;
       }
       const amount = parseFloat(amountMatch[1].replace(/,/g, ''));
       if (isNaN(amount)) {
-        logger.log(`Invalid Eversource amount in "${subject}"`);
+        logger.skip(`Invalid Eversource amount in "${subject}"`);
         return false;
       }
       return await service.processCalendarEvents('Pay Gas Bill', {

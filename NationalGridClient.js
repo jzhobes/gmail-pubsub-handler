@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { logger } from './logger.js';
 
 // Constants
 const CLIENT_ID = '36488660-e86a-4a0d-8316-3df49af8d06d';
@@ -171,7 +172,7 @@ export default class NationalGridClient {
    */
   async login() {
     this.loadCredentials();
-    console.log('🚀 Starting National Grid login process...');
+    logger.debug('🚀 Starting National Grid login process...');
 
     // Generate PKCE and State
     const codeVerifier = generateVerifier();
@@ -179,9 +180,7 @@ export default class NationalGridClient {
     const clientRequestId = crypto.randomUUID();
     const state = base64URLEncode(crypto.randomBytes(32));
 
-    console.log(
-      `🔑 Generated PKCE Verifier (${codeVerifier.length} chars, preview: ${codeVerifier.substring(0, 4)}...)`
-    );
+    logger.debug('🔑 Generated PKCE verifier');
 
     // 1. Initial GET request to establish session
     const initialParams = new URLSearchParams({
@@ -237,7 +236,7 @@ export default class NationalGridClient {
       throw new Error('❌ Could not extract TID from x-ms-cpim-trans cookie');
     }
 
-    console.log(`🍪 Extracted TID: ${tid}`);
+    logger.debug('🍪 Extracted TID');
 
     // Construct tx parameter
     const txData = { TID: tid };
@@ -276,7 +275,7 @@ export default class NationalGridClient {
     }
 
     const responseBody = await postResponse.json();
-    console.log('📬 Login Response Status:', responseBody.status);
+    logger.debug(`📬 Login Response Status: ${responseBody.status}`);
 
     // Update cookies from POST response
     this.cookieJar.update(postResponse.headers.getSetCookie());
@@ -303,7 +302,7 @@ export default class NationalGridClient {
     txParam = Buffer.from(newTxJson).toString('base64');
 
     // 3. Call 'confirmed' endpoint
-    console.log('📞 Calling confirmed endpoint...');
+    logger.debug('📞 Calling confirmed endpoint...');
     const confirmedUrl = `${CONFIRMED_URL}?csrf_token=${encodeURIComponent(csrfToken)}&tx=StateProperties=${txParam}&p=${POLICY}`;
 
     const confirmedResponse = await fetch(confirmedUrl, {
@@ -315,7 +314,7 @@ export default class NationalGridClient {
       redirect: 'manual',
     });
 
-    console.log(`✅ Confirmed Response Status: ${confirmedResponse.status}`);
+    logger.debug(`✅ Confirmed Response Status: ${confirmedResponse.status}`);
 
     let redirectUrl;
     if (confirmedResponse.status === 302 || confirmedResponse.status === 301) {
@@ -333,7 +332,7 @@ export default class NationalGridClient {
     const searchKeys = [...redirectObj.searchParams.keys()];
     const hashKeys = hashParams ? [...hashParams.keys()] : [];
 
-    console.log(
+    logger.debug(
       `🔗 Redirect endpoint: ${redirectObj.origin}${redirectObj.pathname} (params: [${searchKeys.join(', ')}], hash: [${hashKeys.join(', ')}])`
     );
 
@@ -341,7 +340,7 @@ export default class NationalGridClient {
     const failureReason = redirectObj.searchParams.get('error') || hashParams?.get('error');
     const failureDetail = redirectObj.searchParams.get('error_description') || hashParams?.get('error_description');
     if (failureReason) {
-      console.error(
+      logger.error(
         `❌ National Grid authentication error: ${failureReason}${failureDetail ? ` - ${failureDetail}` : ''}`
       );
     }
@@ -355,12 +354,10 @@ export default class NationalGridClient {
       );
     }
 
-    console.log(
-      `🎟️ Authorization Code received (${code.length} chars, preview: ${code.substring(0, 4)}...${code.slice(-4)})`
-    );
+    logger.debug('🎟️ Authorization code received');
 
     // 4. Exchange Code for Token
-    console.log('🔄 Exchanging code for token...');
+    logger.debug('🔄 Exchanging code for token...');
 
     const tokenParams = new URLSearchParams();
     tokenParams.append('client_id', CLIENT_ID);
@@ -381,14 +378,14 @@ export default class NationalGridClient {
     });
 
     const tokenBody = await tokenResponse.json();
-    console.log(`✅ Token Response Status: ${tokenResponse.status}`);
+    logger.debug(`✅ Token Response Status: ${tokenResponse.status}`);
 
     if (!tokenBody.access_token) {
       throw new Error('❌ No access_token found in token response');
     }
 
     this.accessToken = tokenBody.access_token;
-    console.log('🔑 Access Token retrieved successfully.');
+    logger.debug('🔑 Access Token retrieved successfully.');
   }
 
   /**
@@ -402,7 +399,7 @@ export default class NationalGridClient {
       throw new Error('❌ Not authenticated. Call login() first.');
     }
 
-    console.log('📊 Fetching Bill History...');
+    logger.debug('📊 Fetching Bill History...');
 
     // Calculate date: 2 years ago + 1 day
     const today = new Date();
@@ -410,7 +407,7 @@ export default class NationalGridClient {
     pastDate.setFullYear(today.getFullYear() - 2);
     pastDate.setDate(pastDate.getDate() + 1);
     const dateForNumberOfDaysAgo = pastDate.toISOString().split('T')[0];
-    console.log(`📅 Calculated Date for History: ${dateForNumberOfDaysAgo}`);
+    logger.debug(`📅 Calculated Date for History: ${dateForNumberOfDaysAgo}`);
 
     const gqlUrl = `${MY_ACCOUNT_URL}/api/bill-cu-uwp-gql`;
     const gqlQuery = {
@@ -454,7 +451,7 @@ export default class NationalGridClient {
       body: JSON.stringify(gqlQuery),
     });
 
-    console.log(`✅ Bill History Response Status: ${gqlResponse.status}`);
+    logger.debug(`✅ Bill History Response Status: ${gqlResponse.status}`);
 
     if (!gqlResponse.ok) {
       throw new Error(`❌ ⚠️ Failed to fetch bill history: ${gqlResponse.status}`);
@@ -463,7 +460,7 @@ export default class NationalGridClient {
     const historyData = await gqlResponse.json();
     const bills = historyData.data?.Bills?.nodes || [];
     const billCount = bills.length;
-    console.log(`📉 Found ${billCount} bills in history.`);
+    logger.debug(`📉 Found ${billCount} bills in history.`);
 
     if (!billCount) {
       throw new Error('❌ ⚠️ No bills found in history.');
@@ -484,9 +481,9 @@ export default class NationalGridClient {
 
     const bills = await this.getBillHistory();
     const latestBillDate = bills[0].statementDate;
-    console.log(`📅 Using latest bill date: ${latestBillDate}`);
+    logger.debug(`📅 Using latest bill date: ${latestBillDate}`);
 
-    console.log(`📄 Retrieving Bill PDF for date: ${latestBillDate}...`);
+    logger.debug(`📄 Retrieving Bill PDF for date: ${latestBillDate}...`);
     const billUrl = `${MY_ACCOUNT_URL}/api/bill-cu-uwp-sys/v1/bills/view-pdf/${latestBillDate}`;
 
     const headers = {
@@ -500,7 +497,7 @@ export default class NationalGridClient {
       headers: headers,
     });
 
-    console.log(`✅ Bill PDF Response Status: ${billResponse.status}`);
+    logger.debug(`✅ Bill PDF Response Status: ${billResponse.status}`);
 
     if (billResponse.ok) {
       return {
@@ -510,11 +507,11 @@ export default class NationalGridClient {
       };
     } else {
       const errText = await billResponse.text();
-      console.log('❌ Bill PDF Error Body:', errText.substring(0, 500));
+      logger.error(`❌ Bill PDF Error Body: ${errText.substring(0, 500)}`);
 
       if (billResponse.status === 401 || billResponse.status === 403) {
-        console.error('\n🚫 AUTHENTICATION ERROR: The Subscription Key may have expired or changed.');
-        console.error(
+        logger.error('\n🚫 AUTHENTICATION ERROR: The Subscription Key may have expired or changed.');
+        logger.error(
           `👉 Please check the "Ocp-Apim-Subscription-Key" header in your browser's network tab for ${MY_ACCOUNT_URL} and update the subscriptionKey in NATIONAL_GRID_CREDENTIALS.\n`
         );
       }
@@ -533,7 +530,7 @@ export default class NationalGridClient {
     const { buffer, fileName } = await this.getCurrentBill();
     const filePath = path.join(process.cwd(), fileName);
     fs.writeFileSync(filePath, buffer);
-    console.log(`💾 SUCCESS: Bill PDF saved to ${filePath} (${buffer.byteLength} bytes)`);
+    logger.info(`💾 SUCCESS: Bill PDF saved to ${filePath} (${buffer.byteLength} bytes)`);
     return filePath;
   }
 }

@@ -1,5 +1,6 @@
 import { PDFParse } from 'pdf-parse';
 import { extractPdfAttachment } from './gmailAttachments.js';
+import { logger } from './logger.js';
 
 export default class SunrunClient {
   /**
@@ -13,7 +14,7 @@ export default class SunrunClient {
     // Extract PDF attachment
     const pdfAttachment = await this.extractPdfAttachment(message, gmailService);
     if (!pdfAttachment) {
-      console.error('❌ No PDF attachment found in Sunrun email');
+      logger.error('❌ No PDF attachment found in Sunrun email');
       return null;
     }
 
@@ -23,15 +24,15 @@ export default class SunrunClient {
       const extractedDate = await this.extractBillDetailsFromPdf(pdfAttachment.data);
       if (extractedDate) {
         dateStr = extractedDate;
-        console.log(`📅 Extracted date from PDF: ${dateStr}`);
+        logger.debug(`📅 Extracted date from PDF: ${dateStr}`);
       }
     } catch (pdfErr) {
-      console.warn(`⚠️ PDF date extraction failed: ${pdfErr.message}`);
+      logger.warn(`⚠️ PDF date extraction failed: ${pdfErr.message}`);
     }
 
     // Fallback to email date if extraction failed
     if (!dateStr) {
-      console.warn('⚠️ Falling back to email date for Sunrun bill');
+      logger.warn('⚠️ Falling back to email date for Sunrun bill');
       const dateHeader = message.data.payload.headers.find((h) => h.name === 'Date')?.value;
       const emailDate = dateHeader ? new Date(dateHeader) : new Date();
       dateStr = emailDate.toISOString().split('T')[0]; // yyyy-mm-dd
@@ -67,7 +68,7 @@ export default class SunrunClient {
       const dueMatch = text.match(dueDateRegex);
 
       if (!billingMatch || !dueMatch) {
-        console.warn('Could not find Billing Period or Due Date in PDF text');
+        logger.warn('Could not find Billing Period or Due Date in PDF text');
         return null;
       }
 
@@ -127,7 +128,7 @@ export default class SunrunClient {
       const pad = (n) => n.toString().padStart(2, '0');
       return `${year}-${pad(billEndMonth)}-${pad(billEndDay)}`;
     } catch (e) {
-      console.error('Error parsing PDF:', e);
+      logger.error(`Error parsing PDF: ${e.message}`);
       return null;
     } finally {
       if (parser) {
