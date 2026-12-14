@@ -33,7 +33,7 @@ steps:
       - --region=$_DEPLOY_REGION
       - --quiet
 
-  - id: Update Gmail Watch Renewal
+  - id: Update Gmail Watch Renewal Job
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: gcloud
     args:
